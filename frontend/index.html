@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secret Santa, Sorted</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 680px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { color: #38bdf8; margin-bottom: 0.2rem; }
+    .card { background: #1e293b; padding: 1.5rem; border-radius: 12px; margin-top: 1.2rem; border: 1px solid #334155; }
+    input, textarea, button { width: 100%; padding: 0.7rem; margin-top: 0.5rem; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; box-sizing: border-box; }
+    button { background: #0284c7; border: none; font-weight: bold; cursor: pointer; margin-top: 1rem; }
+    button:hover { background: #0369a1; }
+    .danger { background: #dc2626; }
+    .danger:hover { background: #b91c1c; }
+    .result { background: #064e3b; border: 1px solid #10b981; padding: 1rem; border-radius: 8px; margin-top: 1rem; white-space: pre-wrap; }
+    .error { background: #7f1d1d; border: 1px solid #ef4444; padding: 1rem; border-radius: 8px; margin-top: 1rem; }
+    label { display: block; margin-top: 0.8rem; font-size: 0.9rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <h1>❄️ Secret Santa, Sorted</h1>
+  <p>Constraint-aware gift exchange & zero-knowledge dropout recovery on AWS.</p>
+
+  <!-- API Endpoint Config -->
+  <div class="card">
+    <label>Backend API URL (Local SAM or AWS API Gateway)</label>
+    <input id="apiUrl" value="http://127.0.0.1:3000" />
+  </div>
+
+  <!-- 1. Create Group -->
+  <div class="card">
+    <h2>1. Create Gift Exchange</h2>
+    <label>Group Name</label>
+    <input id="groupName" value="College Friends Secret Santa" />
+    <label>Budget</label>
+    <input id="budget" value="₹1,000" />
+    <label>Participants (comma-separated)</label>
+    <input id="participants" value="Aarav, Diya, Kabir, Meera" />
+    <label>Off-Limits Pairs (one per line: Giver, Receiver)</label>
+    <textarea id="exclusions" rows="2" placeholder="Aarav, Diya&#10;Diya, Aarav"></textarea>
+    <button onclick="createGroup()">Run Constraint Draw</button>
+    <div id="createOut"></div>
+  </div>
+
+  <!-- 2. Reveal Match & Wishlist -->
+  <div class="card">
+    <h2>2. Secret Reveal & Private Wishlist</h2>
+    <label>Group ID</label>
+    <input id="revGroupId" placeholder="e.g., a1b2c3d4" />
+    <label>Your Secret Token</label>
+    <input id="revToken" placeholder="e.g., 9f8e7d" />
+    <button onclick="revealMatch()">Reveal My Match</button>
+    <div id="revealOut"></div>
+
+    <label>Update Your Private Wishlist</label>
+    <input id="wishlistInput" placeholder="e.g., Warm wool socks, sci-fi novel, dark chocolate" />
+    <button onclick="saveWishlist()">Save Wishlist</button>
+    <div id="wishOut"></div>
+  </div>
+
+  <!-- 3. Late Dropout Handler -->
+  <div class="card">
+    <h2>3. Handle Late Dropout</h2>
+    <label>Group ID</label>
+    <input id="dropGroupId" placeholder="e.g., a1b2c3d4" />
+    <label>Participant Who Dropped Out</label>
+    <input id="dropName" placeholder="e.g., Kabir" />
+    <button class="danger" onclick="handleDropout()">Re-Route Pairings Without Reshuffling</button>
+    <div id="dropOut"></div>
+  </div>
+
+  <script>
+    const getBase = () => document.getElementById("apiUrl").value.replace(/\/$/, "");
+
+    async function createGroup() {
+      const exclusions = document.getElementById("exclusions").value
+        .split("\n")
+        .map(line => line.split(",").map(s => s.trim()).filter(Boolean))
+        .filter(pair => pair.length === 2);
+
+      const res = await fetch(`${getBase()}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("groupName").value,
+          budget: document.getElementById("budget").value,
+          participants: document.getElementById("participants").value.split(","),
+          exclusions
+        })
+      });
+      const data = await res.json();
+      const out = document.getElementById("createOut");
+      if (!res.ok) { out.innerHTML = `<div class="error">${data.error}</div>`; return; }
+
+      let links = Object.entries(data.participantLinks)
+        .map(([name, token]) => `• ${name}: Group ID = ${data.groupId} | Token = ${token}`)
+        .join("\n");
+      out.innerHTML = `<div class="result"><strong>Draw Complete! Share private tokens:</strong>\n${links}</div>`;
+    }
+
+    async function revealMatch() {
+      const gid = document.getElementById("revGroupId").value.trim();
+      const tok = document.getElementById("revToken").value.trim();
+      const res = await fetch(`${getBase()}/reveal/${gid}/${tok}`);
+      const data = await res.json();
+      const out = document.getElementById("revealOut");
+      if (!res.ok) { out.innerHTML = `<div class="error">${data.error}</div>`; return; }
+
+      out.innerHTML = `<div class="result">Hi <strong>${data.you}</strong>! You are buying a gift for <strong>${data.assignedTo}</strong>.\nBudget: ${data.budget}\nTheir Wishlist: ${data.receiverWishlist}</div>`;
+    }
+
+    async function saveWishlist() {
+      const res = await fetch(`${getBase()}/wishlist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: document.getElementById("revGroupId").value.trim(),
+          token: document.getElementById("revToken").value.trim(),
+          wishlist: document.getElementById("wishlistInput").value
+        })
+      });
+      const data = await res.json();
+      const out = document.getElementById("wishOut");
+      out.innerHTML = res.ok
+        ? `<div class="result">${data.message}</div>`
+        : `<div class="error">${data.error}</div>`;
+    }
+
+    async function handleDropout() {
+      const res = await fetch(`${getBase()}/dropout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId: document.getElementById("dropGroupId").value.trim(),
+          participant: document.getElementById("dropName").value.trim()
+        })
+      });
+      const data = await res.json();
+      const out = document.getElementById("dropOut");
+      out.innerHTML = res.ok
+        ? `<div class="result">${data.message}</div>`
+        : `<div class="error">${data.error}</div>`;
+    }
+  </script>
+</body>
+</html>
